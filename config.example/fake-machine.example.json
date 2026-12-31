@@ -1,0 +1,33 @@
+{
+  "identity": {
+    "username": "Alex",
+    "computer": "HUAWEI-PC",
+    "domain": "HUAWEI-PC",
+    "machineGuid": "d2f1a9c3-8b4e-4f6a-9c2d-1e5f7a8b9c0d",
+    "productId": "00330-80000-00000-AA123",
+    "registeredOwner": "Alex"
+  },
+  "locale": {
+    "language": "en-US",
+    "country": "United States",
+    "geoId": 244,
+    "tzKey": "Eastern Standard Time",
+    "tzBias": 300
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz",
+    "cores": 16,
+    "memGB": 16,
+    "gpu": "Intel(R) UHD Graphics 630"
+  },
+  "flags": {
+    "spoof_identity": true,
+    "spoof_locale": true,
+    "spoof_hardware": true,
+    "spoof_registry": true,
+    "spoof_networktables": true,
+    "spoof_userops": true,
+    "spoof_wmi": true,
+    "spoof_processes": true
+  }
+}

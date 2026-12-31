@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PermsGuard 控制台</title>
+<style>
+  :root { --bg:#0f1420; --card:#171e2e; --line:#28324a; --txt:#dbe4f5; --dim:#8fa0c0; --acc:#4da3ff; --ok:#3ecf8e; --warn:#ffb454; }
+  * { box-sizing:border-box; }
+  body { background:var(--bg); color:var(--txt); font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif; margin:0; padding:24px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:16px; margin:22px 0 8px; color:var(--acc); }
+  .sub { color:var(--dim); font-size:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-top:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:8px 16px; }
+  label { display:block; color:var(--dim); font-size:12px; }
+  input[type=text], input[type=number] { width:100%; background:#0d1220; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:13px; }
+  .flags { display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:8px; }
+  .flags label { color:var(--txt); font-size:13px; display:flex; gap:6px; align-items:center; }
+  button { background:#20304d; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:7px 14px; cursor:pointer; font-size:13px; }
+  button:hover { background:#2a3d63; } button.primary { background:var(--acc); color:#06111f; border-color:var(--acc); font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:left; }
+  th { color:var(--dim); font-weight:600; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; }
+  .ok { background:#123326; color:var(--ok); } .part { background:#3a2c12; color:var(--warn); } .todo { background:#331320; color:#ff7b9c; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  ul#bl { list-style:none; padding:0; margin:8px 0; } ul#bl li { padding:6px 10px; background:#0d1220; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; display:flex; justify-content:space-between; gap:10px;}
+  #saveTip { color:var(--ok); }
+  .mono { font-family:Consolas,monospace; }
+</style>
+</head>
+<body>
+<h1>PermsGuard 控制台 <span class="sub">本地端口 27890 · 仅监听 127.0.0.1</span></h1>
+<div class="sub">默认策略:命中黑名单的应用读取敏感信息时,<b>喂入统一伪装值</b>(而非拒绝)。伪装值修改后立即写入 <span class="mono">config\hook-values.ini</span>,对之后启动的应用生效。</div>
+
+<h2>快捷伪装方案</h2>
+<div class="card">
+  <div class="row">
+    <select id="preset" style="min-width:340px;padding:6px;background:#0d1220;color:var(--txt);border:1px solid var(--line);border-radius:6px;"></select>
+    <button onclick="applyPreset()">载入此方案</button>
+    <button onclick="saveAsPreset()">把当前表单另存为快捷方案</button>
+    <button onclick="deletePreset()">删除该自定义方案</button>
+    <span id="presetTip" class="sub"></span>
+  </div>
+  <div class="sub" id="presetNote" style="margin-top:6px;"></div>
+</div>
+
+<h2>伪装值(统一档案)</h2>
+<div class="card">
+  <div class="grid">
+    <div><label>用户名</label><input type="text" id="i_username"></div>
+    <div><label>计算机名</label><input type="text" id="i_computer"></div>
+    <div><label>域/工作组</label><input type="text" id="i_domain"></div>
+    <div><label>MachineGuid(设备唯一指纹)</label><input type="text" id="i_machineGuid" class="mono"></div>
+    <div><label>Windows 产品 ID</label><input type="text" id="i_productId" class="mono"></div>
+    <div><label>注册用户</label><input type="text" id="i_registeredOwner"></div>
+    <div><label>区域 locale</label><input type="text" id="l_localeName"></div>
+    <div><label>LangID</label><input type="number" id="l_langId"></div>
+    <div><label>GeoID(美区=244,中国=45)</label><input type="number" id="l_geoId"></div>
+    <div><label>时区名</label><input type="text" id="l_timezoneName"></div>
+    <div><label>时区 Bias(分钟,UTC-偏移;美东=300,中国=-480)</label><input type="number" id="l_tzBiasMinutes"></div>
+    <div><label>标准时间名</label><input type="text" id="l_tzStandardName"></div>
+    <div><label>夏令时名</label><input type="text" id="l_tzDaylightName"></div>
+    <div><label>CPU 型号(华为芯片)</label><input type="text" id="h_cpuBrand"></div>
+    <div><label>CPU 厂商串</label><input type="text" id="h_cpuVendor"></div>
+    <div><label>CPU Identifier</label><input type="text" id="h_cpuIdentifier"></div>
+    <div><label>逻辑核心数</label><input type="number" id="h_coresLogical"></div>
+    <div><label>内存 GB(杂牌)</label><input type="number" id="h_ramGB"></div>
+    <div><label>显卡(Intel)</label><input type="text" id="h_gpu"></div>
+    <div><label>主板(M3 生效)</label><input type="text" id="h_motherboard"></div>
+    <div><label>主板序列号(M3)</label><input type="text" id="h_boardSerial" class="mono"></div>
+    <div><label>BIOS 厂商(M3)</label><input type="text" id="h_biosVendor"></div>
+    <div><label>BIOS 版本(M3)</label><input type="text" id="h_biosVersion"></div>
+    <div><label>硬盘型号(M3)</label><input type="text" id="h_diskModel"></div>
+    <div><label>硬盘序列号(M3)</label><input type="text" id="h_diskSerial" class="mono"></div>
+    <div><label>MAC(M3)</label><input type="text" id="n_mac" class="mono"></div>
+    <div><label>伪装开机时长 ms</label><input type="number" id="m_uptime_ms"></div>
+  </div>
+  <h2 style="margin-top:14px;">开关</h2>
+  <div class="flags" id="flags"></div>
+  <div class="row" style="margin-top:14px;">
+    <button class="primary" onclick="saveAll()">保存并生效</button>
+    <span id="saveTip"></span>
+  </div>
+</div>
+
+<h2>黑名单(目录 / 程序)</h2>
+<div class="card">
+  <div class="sub">命中黑名单的应用经 <span class="mono">permsguard-run.exe</span> 启动时被接管。可用下方按钮弹出<b>系统文件管理器</b>选择。</div>
+  <div class="row" style="margin-top:8px;">
+    <button onclick="pick('folder')">选择文件夹…</button>
+    <button onclick="pick('file')">选择程序…</button>
+    <span class="sub">claude code 建议:claude.exe 所在目录(如 %USERPROFILE%\.local\bin)</span>
+  </div>
+  <ul id="bl"></ul>
+</div>
+
+<h2>每应用档案(锚点|flags.x=0/1;仅伪装参数可覆盖,单调继承)</h2>
+<div class="card">
+  <textarea id="perapp" rows="4" style="width:98%;font-family:Consolas,monospace" placeholder="C:\path\claude.exe|flags.spoof_identity=0&#10;claude.exe|flags.spoof_identity=0"></textarea>
+  <div style="margin-top:8px;display:flex;gap:8px">
+    <button id="perappSave">保存(内容变化才写盘)</button>
+    <span id="perappMsg" class="tag"></span>
+  </div>
+</div>
+
+<h2>审计日志(hook 实时上报,仅内存滚动)</h2>
+<div class="card">
+  <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+    <input type="checkbox" id="captureDisk"> 抓取行为落盘(默认关:审计仅内存,代码零写盘;开启后才写 logs\)
+  </label>
+  <table id="audit"><thead><tr><th style="width:160px">时间</th><th style="width:70px">PID</th><th style="width:150px">进程</th><th style="width:260px">API</th><th>类别</th></tr></thead><tbody></tbody></table>
+</div>
+
+<h2>覆盖状态(对照 umber-finch / wcprobe 最小集合)</h2>
+<div class="card">
+<table>
+<thead><tr><th>类别</th><th>代表项</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>系统语言/国家/时区</td><td>locale×5、时区×3、GeoID</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>MachineGuid/SQM/产品ID/安装日期</td><td>注册表改写</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>CPU 型号/架构/核心/修订</td><td>GetSystemInfo + 注册表 + env</td><td><span class="tag ok">已覆盖</span>(架构保持真实)</td></tr>
+<tr><td>内存容量</td><td>GlobalMemoryStatusEx 等</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>显卡厂商/型号</td><td>EnumDisplayDevices→Intel;WMI 断路</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>主板/BIOS/ACPI/SMBIOS</td><td>固件表→0;WMI 断路</td><td><span class="tag ok">已覆盖(间接)</span></td></tr>
+<tr><td>硬盘型号/序列号</td><td>IOCTL 直查未拦</td><td><span class="tag part">部分</span>(WMI 路径已断)</td></tr>
+<tr><td>显示器参数</td><td>EnumDisplayDevices→Generic</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>本机用户名/管理员名/权限组</td><td>GetUserName(Ex)、env</td><td><span class="tag ok">已覆盖</span>(令牌组未拦)</td></tr>
+<tr><td>系统环境变量</td><td>GetEnvironmentStrings/Variable</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>5 秒键鼠操作次数/空闲</td><td>GetAsyncKeyState 等全家 + GetLastInputInfo</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>开机时长/锁屏/电池/远程会话</td><td>GetTickCount64/PowerStatus/SystemMetrics</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>网络接口/IP/MAC</td><td>GetAdaptersAddresses→假 MAC</td><td><span class="tag part">部分</span>(IP 未改)</td></tr>
+<tr><td>监听 TCP 端口/连接表</td><td>GetExtendedTcp/UdpTable→空</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>系统代理/Clash 特征</td><td>Internet Settings 注册表改写 + 端口表→空</td><td><span class="tag ok">已覆盖</span></td></tr>
+<tr><td>DNS/hosts/TLS 证书</td><td>文件层/网络层</td><td><span class="tag todo">待做</span>(防火墙层)</td></tr>
+<tr><td>RDP/SSH 服务状态/域加入</td><td>服务枚举未拦</td><td><span class="tag todo">待做</span></td></tr>
+<tr><td>SecureBoot/TPM/BitLocker/Defender</td><td>WMI 断路 + 固件表→0</td><td><span class="tag part">部分</span></td></tr>
+<tr><td>虚拟机/云/沙箱特征</td><td>CPUID 指令不可拦;固件+WMI 已断</td><td><span class="tag part">部分</span></td></tr>
+<tr><td>已加载 DLL 模块/Hook 特征</td><td>自身模块隐藏</td><td><span class="tag ok">已覆盖</span>(自身)</td></tr>
+<tr><td>进程列表/PID/PPID/命令行(wcprobe)</td><td>Toolhelp/NtQuery 未拦</td><td><span class="tag todo">待做</span>(默认不伪造,防误伤)</td></tr>
+<tr><td>Claude CLI 的 Git/工作目录/Shell</td><td>文件层/子进程已接管</td><td><span class="tag part">部分</span></td></tr>
+</tbody></table>
+</div>
+
+<script>
+const F = [["spoofIdentity","身份"],["spoofLocale","语言·区域·时区"],["spoofHardware","硬件/电源/显示器"],["spoofRegistry","注册表指纹"],["spoofNetworkTables","端口/连接表"],["spoofUserOps","用户操作"],["breakWmi","WMI 断路"],["spoofFirmware","固件表→0"],["injectChildren","子进程传播"],["hideModule","隐藏自身模块"],["spoofProcesses","进程枚举匿名(路径全假+虚构数量)"],["askMode","弹窗审批模式(读取时询问:伪装/放行/拒绝)"]];
+const M = {"identity.username":"i_username","identity.computer":"i_computer","identity.domain":"i_domain","identity.machineGuid":"i_machineGuid","identity.productId":"i_productId","identity.registeredOwner":"i_registeredOwner","locale.localeName":"l_localeName","locale.langId":"l_langId","locale.geoId":"l_geoId","locale.timezoneName":"l_timezoneName","locale.tzBiasMinutes":"l_tzBiasMinutes","locale.tzStandardName":"l_tzStandardName","locale.tzDaylightName":"l_tzDaylightName","hardware.cpuBrand":"h_cpuBrand","hardware.cpuVendor":"h_cpuVendor","hardware.cpuIdentifier":"h_cpuIdentifier","hardware.coresLogical":"h_coresLogical","hardware.ramGB":"h_ramGB","hardware.gpu":"h_gpu","hardware.motherboard":"h_motherboard","hardware.boardSerial":"h_boardSerial","hardware.biosVendor":"h_biosVendor","hardware.biosVersion":"h_biosVersion","hardware.diskModel":"h_diskModel","hardware.diskSerial":"h_diskSerial","network.mac":"n_mac","misc.uptime_ms":"m_uptime_ms"};
+
+function fillForm(p){
+  for (const [k,id] of Object.entries(M)){
+    const seg=k.split(".")[0], key=k.split(".")[1];
+    const v=(p[seg]||{})[key];
+    document.getElementById(id).value = v!==undefined&&v!==null ? v : "";
+  }
+  const fl=p.flags||{};
+  for(const [k] of F) document.getElementById("f_"+k).checked = fl[k]!==false;
+  document.getElementById("presetNote").textContent = p.note||"";
+}
+function collect(){
+  const p={identity:{},locale:{},hardware:{},network:{},misc:{},flags:{}};
+  for(const [k,id] of Object.entries(M)){
+    const seg=k.split(".")[0], key=k.split(".")[1];
+    let v=document.getElementById(id).value;
+    if(["langId","geoId","tzBiasMinutes","coresLogical","ramGB"].includes(key)||k==="misc.uptime_ms") v=Number(v||0);
+    p[seg][key]=v;
+  }
+  for(const [k] of F) p.flags[k]=document.getElementById("f_"+k).checked;
+  return p;
+}
+async function jget(u){ const r=await fetch(u); return r.json(); }
+async function jpost(u,b){ const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})}); return r.json(); }
+
+async function saveAll(){
+  const r=await jpost("/api/config",{profile:collect()});
+  document.getElementById("saveTip").textContent = r.ok?("已保存,对之后启动的应用生效 ("+r.ini+")"):"保存失败";
+}
+async function pick(mode){
+  const r=await jpost("/api/pick",{mode});
+  if(r.path) await jpost("/api/blacklist",{action:"add",mode,path:r.path});
+  else if(r.error) alert("选择失败:"+r.error);
+  loadBlacklist();
+}
+async function loadBlacklist(){
+  const c=await jget("/api/config");
+  const ul=document.getElementById("bl"); ul.innerHTML="";
+  (c.policy.blacklist||[]).forEach((e,i)=>{
+    const li=document.createElement("li");
+    li.innerHTML=`<span class="mono">${e.path}</span><button onclick="rmBl(${i})">移除</button>`;
+    ul.appendChild(li);
+  });
+}
+async function rmBl(i){ await jpost("/api/blacklist",{action:"remove",index:i}); loadBlacklist(); }
+
+async function loadPresets(){
+  const d=await jget("/api/presets");
+  const sel=document.getElementById("preset"); sel.innerHTML="";
+  const mk=(list,prefix)=>list.forEach((p,i)=>{
+    const o=document.createElement("option"); o.value=prefix+i; o.textContent=p.name; sel.appendChild(o);
+  });
+  mk(d.builtin,"b"); mk(d.custom,"c");
+  window._presets=d;
+}
+function presetByRef(ref){
+  const d=window._presets||{builtin:[],custom:[]};
+  return ref[0]==="b"?d.builtin[+ref.slice(1)]:d.custom[+ref.slice(1)];
+}
+function applyPreset(){ const p=presetByRef(document.getElementById("preset").value); if(p) fillForm(p); }
+async function saveAsPreset(){
+  const name=prompt("方案名称:","我的伪装方案");
+  if(!name) return;
+  await jpost("/api/presets",{action:"save",name,profile:collect(),note:"用户保存"});
+  document.getElementById("presetTip").textContent="已保存";
+  loadPresets();
+}
+async function deletePreset(){
+  const ref=document.getElementById("preset").value;
+  if(ref[0]!=="c") { document.getElementById("presetTip").textContent="内置方案不可删除"; return; }
+  const p=presetByRef(ref);
+  await jpost("/api/presets",{action:"delete",name:p.name});
+  loadPresets();
+}
+async function pollAudit(){
+  try{
+    const d=await jget("/api/audit?n=80");
+    const tb=document.querySelector("#audit tbody"); tb.innerHTML="";
+    d.items.forEach(e=>{
+      const tr=document.createElement("tr");
+      tr.innerHTML=`<td>${e.ts}</td><td>${e.pid}</td><td>${e.exe}</td><td class="mono">${e.api}</td><td>${e.category}</td>`;
+      tb.appendChild(tr);
+    });
+  }catch(e){}
+}
+(async function init(){
+  const f=document.getElementById("flags");
+  F.forEach(([k,label])=>{
+    const l=document.createElement("label");
+    l.innerHTML=`<input type="checkbox" id="f_${k}" checked> ${label}`;
+    f.appendChild(l);
+  });
+  await loadPresets();
+  applyPreset();
+  const c=await jget("/api/config");
+  if(c.profile&&c.profile.identity) fillForm(c.profile);
+  loadBlacklist();
+  pollAudit(); setInterval(pollAudit,2000);
+  jget("/api/status").then(s=>{ const cb=document.getElementById("captureDisk"); if(cb) cb.checked=!!s.captureDisk; }).catch(()=>{});
+  jget("/api/perapp").then(r=>{ const ta=document.getElementById("perapp"); if(ta) ta.value=r.text||""; }).catch(()=>{});
+  const cap=document.getElementById("captureDisk");
+  if(cap) cap.addEventListener("change", async ()=>{ await jpost("/api/capture",{on:cap.checked}); });
+})();
+document.getElementById("perappSave")?.addEventListener("click", ()=>{
+  const ta = document.getElementById("perapp");
+  const msg = document.getElementById("perappMsg");
+  jpost("/api/perapp", {text: ta.value}).then(r=>{ if(msg) msg.textContent = "已保存 "+r.lines+" 行"; }).catch(()=>{ if(msg) msg.textContent = "保存失败"; });
+});</script>
+</body>
+</html>

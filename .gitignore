@@ -1,0 +1,17 @@
+# 产物与本机状态(不入库)
+bin/
+logs/
+*.log
+*.obj
+*.exp
+
+# 本地配置(含个人化档案,不入库;示例见 config.example/)
+config/
+*.local.ini
+
+# 临时与编辑器
+_*.ps1
+.vs/
+.vscode/
+*.swp
+Thumbs.db
