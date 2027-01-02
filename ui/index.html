@@ -25,10 +25,16 @@
   .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   ul#bl { list-style:none; padding:0; margin:8px 0; } ul#bl li { padding:6px 10px; background:#0d1220; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; display:flex; justify-content:space-between; gap:10px;}
   #saveTip { color:var(--ok); }
+  #saveTip.err { color:#ff7b9c; }
+  .tag.err { background:#331320; color:#ff7b9c; }
+  #offlineBar { display:none; position:fixed; top:0; left:0; right:0; z-index:999; background:#c0262c; color:#ffd83d; text-align:center; padding:8px 12px; font-size:13px; font-weight:600; }
+  body.offline { padding-top:64px; }
+  button:disabled, textarea:disabled { opacity:.55; cursor:not-allowed; }
   .mono { font-family:Consolas,monospace; }
 </style>
 </head>
 <body>
+<div id="offlineBar">⚠ 控制台离线,以下数据可能已过期</div>
 <h1>PermsGuard 控制台 <span class="sub">本地端口 27890 · 仅监听 127.0.0.1</span></h1>
 <div class="sub">默认策略:命中黑名单的应用读取敏感信息时,<b>喂入统一伪装值</b>(而非拒绝)。伪装值修改后立即写入 <span class="mono">config\hook-values.ini</span>,对之后启动的应用生效。</div>
 
@@ -96,9 +102,9 @@
 
 <h2>每应用档案(锚点|flags.x=0/1;仅伪装参数可覆盖,单调继承)</h2>
 <div class="card">
-  <textarea id="perapp" rows="4" style="width:98%;font-family:Consolas,monospace" placeholder="C:\path\claude.exe|flags.spoof_identity=0&#10;claude.exe|flags.spoof_identity=0"></textarea>
+  <textarea id="perapp" rows="4" style="width:98%;font-family:Consolas,monospace" placeholder="加载中…" disabled></textarea>
   <div style="margin-top:8px;display:flex;gap:8px">
-    <button id="perappSave">保存(内容变化才写盘)</button>
+    <button id="perappSave" disabled>保存(内容变化才写盘)</button>
     <span id="perappMsg" class="tag"></span>
   </div>
 </div>
@@ -108,7 +114,7 @@
   <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
     <input type="checkbox" id="captureDisk"> 抓取行为落盘(默认关:审计仅内存,代码零写盘;开启后才写 logs\)
   </label>
-  <table id="audit"><thead><tr><th style="width:160px">时间</th><th style="width:70px">PID</th><th style="width:150px">进程</th><th style="width:260px">API</th><th>类别</th></tr></thead><tbody></tbody></table>
+  <table id="audit"><thead><tr><th style="width:160px">时间</th><th style="width:70px">PID</th><th style="width:150px">进程</th><th style="width:260px">API</th><th>类别 <button onclick="clearAudit()" style="padding:1px 10px;font-size:11px">清空</button></th></tr></thead><tbody></tbody></table>
 </div>
 
 <h2>覆盖状态(对照 umber-finch / wcprobe 最小集合)</h2>
@@ -167,28 +173,49 @@ function collect(){
   return p;
 }
 async function jget(u){ const r=await fetch(u); return r.json(); }
-async function jpost(u,b){ const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})}); return r.json(); }
+async function jpost(u,b){
+  const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});
+  let d=null; try{ d=await r.json(); }catch(e){}
+  if(!r.ok||(d&&d.ok===false)){ const err=new Error("HTTP "+r.status); err.status=r.status; throw err; } // 校验 HTTP 状态码与响应体 ok 字段
+  return d||{};
+}
+function errMsg(e){ return (e&&e.status)?("保存失败("+e.status+")"):"保存失败(网络错误)"; }
+function tipClear(el){ if(!el) return; el.classList.remove("err"); el.textContent=""; } // 每次新操作开始先清空提示
+function tipFail(el,e){ if(!el) return; el.classList.add("err"); el.textContent=errMsg(e); }
 
 async function saveAll(){
-  const r=await jpost("/api/config",{profile:collect()});
-  document.getElementById("saveTip").textContent = r.ok?("已保存,对之后启动的应用生效 ("+r.ini+")"):"保存失败";
+  const tip=document.getElementById("saveTip");
+  tipClear(tip); // 新操作先清空旧提示
+  try{
+    const r=await jpost("/api/config",{profile:collect()});
+    tip.textContent = "已保存,对之后启动的应用生效 ("+(r.ini||"")+")";
+  }catch(e){ tipFail(tip,e); }
 }
 async function pick(mode){
-  const r=await jpost("/api/pick",{mode});
-  if(r.path) await jpost("/api/blacklist",{action:"add",mode,path:r.path});
-  else if(r.error) alert("选择失败:"+r.error);
+  try{
+    const r=await jpost("/api/pick",{mode});
+    if(r.path) await jpost("/api/blacklist",{action:"add",mode,path:r.path});
+    else if(r.error) alert("选择失败:"+r.error);
+  }catch(e){ alert(errMsg(e)); }
   loadBlacklist();
 }
 async function loadBlacklist(){
   const c=await jget("/api/config");
   const ul=document.getElementById("bl"); ul.innerHTML="";
-  (c.policy.blacklist||[]).forEach((e,i)=>{
+  (c.policy.blacklist||[]).forEach((e)=>{
     const li=document.createElement("li");
-    li.innerHTML=`<span class="mono">${e.path}</span><button onclick="rmBl(${i})">移除</button>`;
+    const sp=document.createElement("span"); sp.className="mono"; sp.textContent=e.path;
+    const bt=document.createElement("button"); bt.textContent="移除";
+    bt.addEventListener("click",()=>rmBl(e)); // 优先用后端稳定 id 删除;旧数据无 id 时 fallback 用 path
+    li.appendChild(sp); li.appendChild(bt);
     ul.appendChild(li);
   });
 }
-async function rmBl(i){ await jpost("/api/blacklist",{action:"remove",index:i}); loadBlacklist(); }
+async function rmBl(e){
+  const body=(e&&e.id)?{action:"remove",id:e.id}:{action:"remove",path:e.path};
+  try{ await jpost("/api/blacklist",body); }catch(err){ alert(errMsg(err)); }
+  loadBlacklist();
+}
 
 async function loadPresets(){
   const d=await jget("/api/presets");
@@ -207,20 +234,29 @@ function applyPreset(){ const p=presetByRef(document.getElementById("preset").va
 async function saveAsPreset(){
   const name=prompt("方案名称:","我的伪装方案");
   if(!name) return;
-  await jpost("/api/presets",{action:"save",name,profile:collect(),note:"用户保存"});
-  document.getElementById("presetTip").textContent="已保存";
+  const tip=document.getElementById("presetTip");
+  tipClear(tip); // 新操作先清空旧提示
+  try{
+    await jpost("/api/presets",{action:"save",name,profile:collect(),note:"用户保存"});
+    tip.textContent="已保存";
+  }catch(e){ tipFail(tip,e); }
   loadPresets();
 }
 async function deletePreset(){
   const ref=document.getElementById("preset").value;
-  if(ref[0]!=="c") { document.getElementById("presetTip").textContent="内置方案不可删除"; return; }
+  const tip=document.getElementById("presetTip");
+  if(ref[0]!=="c") { tipClear(tip); tip.classList.add("err"); tip.textContent="内置方案不可删除"; return; }
   const p=presetByRef(ref);
-  await jpost("/api/presets",{action:"delete",name:p.name});
+  tipClear(tip); // 新操作先清空旧提示
+  try{
+    await jpost("/api/presets",{action:"delete",name:p.name});
+  }catch(e){ tipFail(tip,e); }
   loadPresets();
 }
 async function pollAudit(){
   try{
     const d=await jget("/api/audit?n=80");
+    markAlive(); // 审计拉取成功也算一次"有数据更新"
     const tb=document.querySelector("#audit tbody"); tb.innerHTML="";
     d.items.forEach(e=>{
       const tr=document.createElement("tr");
@@ -228,6 +264,40 @@ async function pollAudit(){
       tb.appendChild(tr);
     });
   }catch(e){}
+}
+// —— 状态轮询:每 3 秒 GET /api/status,同步 captureDisk 勾选框;连续失败 3 次显示离线横幅 ——
+let _capDisk=null, _statusFails=0, _wasOffline=false, _lastUpdate=null;
+function _fmtTime(d){ if(!d) return "--:--:--"; const p=n=>String(n).padStart(2,"0"); return p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds()); }
+function markAlive(){ _lastUpdate=new Date(); }
+function offlineShow(){
+  const bar=document.getElementById("offlineBar"); if(!bar) return;
+  bar.textContent="⚠ 控制台离线,以下数据可能已过期(最后更新 "+_fmtTime(_lastUpdate)+")";
+  bar.style.display="block"; document.body.classList.add("offline");
+}
+function offlineHide(){
+  const bar=document.getElementById("offlineBar"); if(bar) bar.style.display="none";
+  document.body.classList.remove("offline");
+}
+function syncCaptureDisk(on){
+  on=!!on;
+  if(on===_capDisk) return; // 值没有实际变化就不动勾选框,避免打断用户正在进行的操作
+  _capDisk=on;
+  const cb=document.getElementById("captureDisk"); if(cb) cb.checked=on;
+}
+function pollStatus(){
+  jget("/api/status").then(s=>{
+    _statusFails=0; markAlive();
+    if(_wasOffline) offlineHide(); // 恢复成功后移除横幅
+    _wasOffline=false;
+    syncCaptureDisk(s.captureDisk);
+  }).catch(()=>{
+    _statusFails++;
+    if(_statusFails>=3){ _wasOffline=true; offlineShow(); }
+  });
+}
+async function clearAudit(){
+  try{ await jpost("/api/audit/clear"); }catch(e){ alert(errMsg(e)); return; }
+  const tb=document.querySelector("#audit tbody"); if(tb) tb.innerHTML="";
 }
 (async function init(){
   const f=document.getElementById("flags");
@@ -242,15 +312,40 @@ async function pollAudit(){
   if(c.profile&&c.profile.identity) fillForm(c.profile);
   loadBlacklist();
   pollAudit(); setInterval(pollAudit,2000);
-  jget("/api/status").then(s=>{ const cb=document.getElementById("captureDisk"); if(cb) cb.checked=!!s.captureDisk; }).catch(()=>{});
-  jget("/api/perapp").then(r=>{ const ta=document.getElementById("perapp"); if(ta) ta.value=r.text||""; }).catch(()=>{});
+  pollStatus(); setInterval(pollStatus,3000); // 每 3 秒轮询 /api/status:同步 captureDisk + 离线检测
+  const ta=document.getElementById("perapp"), ps=document.getElementById("perappSave"), pm=document.getElementById("perappMsg");
+  jget("/api/perapp").then(r=>{
+    if(ta){ ta.value=r.text||""; ta.disabled=false; ta.placeholder="C:\\path\\claude.exe|flags.spoof_identity=0\nclaude.exe|flags.spoof_identity=0"; }
+    if(ps) ps.disabled=false; // 加载成功后才允许保存
+  }).catch(()=>{
+    if(ta){ ta.disabled=true; ta.placeholder="加载失败,禁止保存以防覆盖"; }
+    if(ps) ps.disabled=true; // 保持禁用,防止用空/旧内容覆盖后端
+    if(pm){ pm.classList.add("err"); pm.textContent="加载失败,禁止保存以防覆盖"; }
+  });
   const cap=document.getElementById("captureDisk");
-  if(cap) cap.addEventListener("change", async ()=>{ await jpost("/api/capture",{on:cap.checked}); });
+  if(cap) cap.addEventListener("change", async ()=>{
+    try{ await jpost("/api/capture",{on:cap.checked}); _capDisk=cap.checked; }
+    catch(e){ alert(errMsg(e)); if(_capDisk!==null) cap.checked=_capDisk; } // 失败回滚到后端已知状态
+  });
 })();
 document.getElementById("perappSave")?.addEventListener("click", ()=>{
   const ta = document.getElementById("perapp");
   const msg = document.getElementById("perappMsg");
-  jpost("/api/perapp", {text: ta.value}).then(r=>{ if(msg) msg.textContent = "已保存 "+r.lines+" 行"; }).catch(()=>{ if(msg) msg.textContent = "保存失败"; });
+  const btn = document.getElementById("perappSave");
+  const txt = ta.value;
+  tipClear(msg); // 新操作先清空旧提示
+  jpost("/api/perapp", {text: txt}).then(r=>{
+    const n = (r && typeof r.lines === "number") ? r.lines : null;
+    if(n===0 && txt.trim()!==""){
+      msg.classList.add("err");
+      msg.textContent = "警告:所有行都被过滤(仅允许 锚点|flags.xxx=0/1 与 锚点|debug.mask=N 格式)";
+      const old = btn.textContent;
+      btn.textContent = "已保存 0 行(请检查格式)";
+      setTimeout(()=>{ btn.textContent = old; }, 4000); // 短暂提示后恢复按钮文字
+    }else{
+      msg.textContent = "已保存 "+(n===null?"":n)+" 行";
+    }
+  }).catch(e=>{ tipFail(msg,e); });
 });</script>
 </body>
 </html>

@@ -17,6 +17,8 @@ import queue
 import socket
 import threading
 import time
+import uuid
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import tkinter as tk
@@ -38,8 +40,10 @@ HTTP_PORT = 27890
 UDP_PORT = 27891
 
 START_TIME = time.time()
-_lock = threading.Lock()
+_lock = threading.Lock()            # 审计内存队列锁
+POLICY_LOCK = threading.RLock()     # policy.json / presets.json 串行化(GPT 报告核心修复)
 audit_tail = []          # 内存中的最近审计记录
+POLICY_ERROR = ""                   # 最近一次策略文件加载/保存错误(给 UI 显示)
 DIALOG_Q = queue.Queue()
 
 # ---------------------------------------------------------------- 预设方案
@@ -136,11 +140,57 @@ def load_json(p, default):
         return default
 
 
-def save_json(p, obj):
+def load_policy_safe():
+    """读策略;损坏时保留原件(.corrupt-<时间戳>)并返回默认,绝不静默覆盖。"""
+    global POLICY_ERROR
+    try:
+        with open(POLICY_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        POLICY_ERROR = ""
+        if isinstance(d, dict):
+            d.setdefault("blacklist", [])
+            d.setdefault("defaults", {"mode": "spoof"})
+            d.setdefault("captureDisk", False)
+            return d
+        raise ValueError("policy is not an object")
+    except FileNotFoundError:
+        POLICY_ERROR = ""
+        return dict(DEFAULT_POLICY)
+    except Exception as e:
+        POLICY_ERROR = f"policy.json 解析失败({e});已保留原件,当前使用默认值"
+        try:
+            if POLICY_PATH.exists():
+                POLICY_PATH.rename(POLICY_PATH.with_name(
+                    "policy.json.corrupt-" + time.strftime("%Y%m%d-%H%M%S")))
+        except Exception:
+            pass
+        return dict(DEFAULT_POLICY)
+
+
+def save_json_atomic(p, obj):
+    """原子写:先写临时文件再 os.replace,避免半截 JSON。"""
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
+    tmp = p.with_name(p.name + ".tmp-" + str(os.getpid()))
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2)
         f.write("\n")
+    os.replace(tmp, p)
+
+
+def save_json_if_changed(p, obj):
+    """统一内容变更检测(任何文件内容不变就不动 mtime)。"""
+    try:
+        new = json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
+        if p.exists() and p.read_text(encoding="utf-8") == new:
+            return False
+    except Exception:
+        pass
+    save_json_atomic(p, obj)
+    return True
+
+
+def save_json(p, obj):
+    save_json_atomic(p, obj)
 
 
 def _write_text_if_changed(p, text):
@@ -169,6 +219,19 @@ def capture_on():
 def set_capture(v):
     global _capture_cache
     _capture_cache = bool(v)
+
+
+def _deep_merge(base, patch):
+    """递归合并:patch 里的字段覆盖 base,base 独有的字段保留(防表单未含字段丢失)。"""
+    if not isinstance(base, dict) or not isinstance(patch, dict):
+        return patch
+    out = dict(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
 
 
 def write_hook_ini(fake):
@@ -256,6 +319,11 @@ def dialog_worker():
     while True:
         item = DIALOG_Q.get()
         try:
+            # 统一截止时间:过期的审批直接默认伪装,不弹窗、不占用队列(修复过期项堆积)
+            if item.get("deadline") and time.time() > item["deadline"]:
+                item["result"] = "spoof"
+                item["done"].set()
+                continue
             root.update_idletasks()
             if item["mode"] == "folder":
                 path = filedialog.askdirectory(title="PermsGuard:选择黑名单文件夹", parent=root)
@@ -334,23 +402,27 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, {"error": "ui/index.html missing"})
             return
         if path == "/api/perapp":
-            txt = str(body.get("text", ""))
-            lines = []
-            for ln in txt.splitlines():
-                ln = ln.strip()
-                if not ln or ln.startswith(("#", ";")):
-                    lines.append(ln)
-                    continue
-                if "|" not in ln or "=" not in ln.split("|", 1)[1]:
-                    continue
-                keypart = ln.split("|", 1)[1].split("=", 1)[0].strip()
-                if not keypart.startswith("flags."):
-                    continue   # 单调性:仅伪装参数可覆盖
-                lines.append(ln)
-            _write_text_if_changed(PERAPP_PATH, "\n".join(lines) + "\n")
-            self._send(200, {"ok": True, "lines": len(lines)})
+            # 读取当前每应用档案文本(修复:此前 GET 分支误引用未定义 body,导致 UI 拿空并清空档案)
+            with POLICY_LOCK:
+                txt = PERAPP_PATH.read_text(encoding="utf-8") if PERAPP_PATH.exists() else ""
+            self._send(200, {"text": txt})
             return
-
+        if path == "/api/presets":
+            self._send(200, {"builtin": BUILTIN_PRESETS, "custom": load_json(PRESETS_PATH, [])})
+            return
+        if path == "/api/audit":
+            n = 120
+            try:
+                qs = self.path.split("?")[1] if "?" in self.path else ""
+                for kv in qs.split("&"):
+                    if kv.startswith("n="):
+                        n = max(1, min(1000, int(kv[2:])))
+            except Exception:
+                pass
+            with _lock:
+                items = list(audit_tail[-n:])
+            self._send(200, {"items": list(reversed(items))})
+            return
         if path == "/api/config":
             self._send(200, {"profile": load_json(FAKE_PATH, {}), "policy": load_json(POLICY_PATH, DEFAULT_POLICY),
                              "httpPort": HTTP_PORT, "udpPort": UDP_PORT})
@@ -371,15 +443,17 @@ class Handler(BaseHTTPRequestHandler):
                 items = list(audit_tail[-n:])
             self._send(200, {"items": list(reversed(items))})
             return
-        if path == "/api/perapp":
-            txt = PERAPP_PATH.read_text(encoding="utf-8") if PERAPP_PATH.exists() else ""
-            self._send(200, {"text": txt})
-            return
         if path == "/api/status":
+            with POLICY_LOCK:
+                cap = capture_on()
+                persisted = bool(load_json(POLICY_PATH, DEFAULT_POLICY).get("captureDisk", False))
+                err = POLICY_ERROR
             self._send(200, {"uptimeSec": int(time.time() - START_TIME),
                              "iniMtime": INI_PATH.stat().st_mtime if INI_PATH.exists() else 0,
                              "auditCount": len(audit_tail),
-                             "captureDisk": capture_on()})
+                             "captureDisk": cap,
+                             "capturePersisted": persisted,
+                             "policyError": err})
             return
         self._send(404, {"error": "not found"})
 
@@ -406,39 +480,53 @@ class Handler(BaseHTTPRequestHandler):
                 if "|" not in ln or "=" not in ln.split("|", 1)[1]:
                     continue
                 keypart = ln.split("|", 1)[1].split("=", 1)[0].strip()
-                if not keypart.startswith("flags."):
-                    continue   # 单调性:仅伪装参数可覆盖
+                # 单调性:仅伪装参数与 debug.mask(兼容性)可覆盖
+                if not keypart.startswith("flags.") and keypart != "debug.mask":
+                    continue
                 lines.append(ln)
-            _write_text_if_changed(PERAPP_PATH, "\n".join(lines) + "\n")
-            self._send(200, {"ok": True, "lines": len(lines)})
+            with POLICY_LOCK:
+                changed = _write_text_if_changed(PERAPP_PATH, "\n".join(lines) + "\n")
+            self._send(200, {"ok": True, "lines": len(lines), "changed": changed})
             return
 
         if path == "/api/config":
             profile = body.get("profile")
             if isinstance(profile, dict) and profile:
-                save_json(FAKE_PATH, profile)
-                regen_all()
+                with POLICY_LOCK:
+                    # 深合并:保留表单未包含的字段(process/misc 等),避免首次保存丢配置
+                    cur = load_json(FAKE_PATH, {})
+                    merged = _deep_merge(cur, profile)
+                    save_json_if_changed(FAKE_PATH, merged)
+                    regen_all()
                 self._send(200, {"ok": True, "ini": str(INI_PATH)})
             else:
                 self._send(400, {"error": "profile missing"})
             return
 
         if path == "/api/blacklist":
-            policy = load_json(POLICY_PATH, DEFAULT_POLICY)
-            bl = policy.setdefault("blacklist", [])
-            action = body.get("action")
-            if action == "add":
-                p = (body.get("path") or "").strip()
-                mode = body.get("mode", "folder")
-                if p and not any(e.get("path") == p for e in bl):
-                    bl.append({"mode": mode, "path": p, "added": now_iso()})
-            elif action == "remove":
-                idx = int(body.get("index", -1))
-                if 0 <= idx < len(bl):
-                    bl.pop(idx)
-            save_json(POLICY_PATH, policy)
-            write_rules(policy)
-            self._send(200, {"ok": True, "policy": policy})
+            with POLICY_LOCK:
+                policy = load_policy_safe()
+                bl = policy.setdefault("blacklist", [])
+                action = body.get("action")
+                if action == "add":
+                    p = (body.get("path") or "").strip()
+                    mode = body.get("mode", "folder")
+                    if p and not any(e.get("path") == p for e in bl):
+                        bl.append({"id": uuid.uuid4().hex[:12], "mode": mode,
+                                   "path": p, "added": now_iso()})
+                elif action == "remove":
+                    eid = str(body.get("id", ""))
+                    epath = str(body.get("path", ""))
+                    before = len(bl)
+                    bl[:] = [e for e in bl
+                             if not (eid and e.get("id") == eid or epath and e.get("path") == epath)]
+                    if len(bl) == before:
+                        self._send(409, {"error": "entry not found", "policy": policy})
+                        return
+                policy["captureDisk"] = capture_on()   # 保留当前意图,防止互相覆盖
+                save_json_atomic(POLICY_PATH, policy)
+                write_rules(policy)
+                self._send(200, {"ok": True, "policy": policy})
             return
 
         if path == "/api/pick":
@@ -451,15 +539,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ask":
             # hook.dll 命中敏感读取时的弹窗审批(同步等待用户选择)
             tmo_ms = int(body.get("timeoutMs", 4000) or 4000)
+            deadline = time.time() + tmo_ms / 1000.0
             item = {"mode": "ask",
                     "title": "PermsGuard 权限审批",
                     "msg": (f"{body.get('exe','?')}(PID {body.get('pid','?')})想读取「{body.get('cat','?')}」\n"
                             f"API:{body.get('api','?')}\n\n"
                             f"是 = 喂伪装值    否 = 放行真实值    取消 = 拒绝读取\n"
                             f"(超时 {(tmo_ms // 1000)} 秒未选择将默认喂伪装值)"),
+                    "deadline": deadline,
                     "done": threading.Event(), "result": "spoof", "error": ""}
             DIALOG_Q.put(item)
-            item["done"].wait(timeout=tmo_ms / 1000.0 + 5.0)
+            item["done"].wait(timeout=max(0.1, deadline - time.time()) + 1.0)
             act = item["result"] if item["done"].is_set() else "spoof"
             append_audit({"ts": now_iso(), "pid": str(body.get("pid", "")), "exe": body.get("exe", ""),
                           "api": body.get("api", ""), "category": "ask:" + act})
@@ -467,31 +557,55 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/capture":
-            policy = load_json(POLICY_PATH, DEFAULT_POLICY)
-            set_capture(bool(body.get("on")))
-            policy["captureDisk"] = _capture_cache
-            save_json(POLICY_PATH, policy)
-            write_hook_ini(load_json(FAKE_PATH, {}))   # 同步 debug.logdisk 给 hook.dll
-            self._send(200, {"captureDisk": policy["captureDisk"]})
+            with POLICY_LOCK:
+                on = bool(body.get("on"))
+                policy = load_policy_safe()
+                policy["captureDisk"] = on
+                try:
+                    save_json_atomic(POLICY_PATH, policy)
+                except Exception as e:
+                    # 持久化失败:如实告知,内存仍生效但不承诺重启后保持
+                    set_capture(on)
+                    write_hook_ini(load_json(FAKE_PATH, {}))
+                    self._send(500, {"captureDisk": on, "capturePersisted": False,
+                                     "error": f"策略文件写入失败:{e}"})
+                    return
+                set_capture(on)
+                write_hook_ini(load_json(FAKE_PATH, {}))   # 同步 debug.logdisk 给 hook.dll
+                self._send(200, {"captureDisk": capture_on(), "capturePersisted": True})
+            return
+
+        if path == "/api/audit/clear":
+            with _lock:
+                audit_tail.clear()
+            with POLICY_LOCK:
+                try:
+                    if AUDIT_PATH.exists():
+                        AUDIT_PATH.unlink()   # 仅删除我们自己的审计日志文件
+                except Exception:
+                    pass
+            self._send(200, {"ok": True})
             return
 
         if path == "/api/presets":
             if body.get("action") == "save":
-                custom = load_json(PRESETS_PATH, [])
                 name = body.get("name") or "自定义方案"
                 profile = body.get("profile")
-                custom = [c for c in custom if c.get("name") != name]
-                entry = dict(profile or {})
-                entry["name"] = name
-                entry["note"] = body.get("note", "用户保存")
-                custom.append(entry)
-                save_json(PRESETS_PATH, custom)
+                with POLICY_LOCK:
+                    custom = load_json(PRESETS_PATH, [])
+                    custom = [c for c in custom if c.get("name") != name]
+                    entry = dict(profile or {})
+                    entry["name"] = name
+                    entry["note"] = body.get("note", "用户保存")
+                    custom.append(entry)
+                    save_json_if_changed(PRESETS_PATH, custom)
                 self._send(200, {"ok": True})
                 return
             if body.get("action") == "delete":
                 name = body.get("name")
-                custom = [c for c in load_json(PRESETS_PATH, []) if c.get("name") != name]
-                save_json(PRESETS_PATH, custom)
+                with POLICY_LOCK:
+                    custom = [c for c in load_json(PRESETS_PATH, []) if c.get("name") != name]
+                    save_json_if_changed(PRESETS_PATH, custom)
                 self._send(200, {"ok": True})
                 return
             self._send(400, {"error": "action?"})

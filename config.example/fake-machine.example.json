@@ -8,26 +8,43 @@
     "registeredOwner": "Alex"
   },
   "locale": {
-    "language": "en-US",
-    "country": "United States",
+    "localeName": "en-US",
+    "langId": 1033,
     "geoId": 244,
-    "tzKey": "Eastern Standard Time",
-    "tzBias": 300
+    "timezoneName": "Eastern Standard Time",
+    "tzBiasMinutes": 300,
+    "tzStandardName": "Eastern Standard Time",
+    "tzDaylightName": "Eastern Daylight Time"
   },
   "hardware": {
-    "cpu": "Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz",
-    "cores": 16,
-    "memGB": 16,
-    "gpu": "Intel(R) UHD Graphics 630"
+    "cpuBrand": "Huawei Kunpeng 920S",
+    "cpuVendor": "Huawei",
+    "cpuIdentifier": "Huawei Family 6 Model 0 Stepping 1",
+    "coresLogical": 16,
+    "ramGB": 16,
+    "gpu": "Intel(R) Iris(R) Xe Graphics"
+  },
+  "network": {
+    "mac": "0A-1B-2C-3D-4E-5F"
+  },
+  "misc": {
+    "uptime_ms": 7200000
+  },
+  "process": {
+    "fakePath": "C:\\Windows\\System32\\svchost.exe",
+    "fakeCount": 311
   },
   "flags": {
-    "spoof_identity": true,
-    "spoof_locale": true,
-    "spoof_hardware": true,
-    "spoof_registry": true,
-    "spoof_networktables": true,
-    "spoof_userops": true,
-    "spoof_wmi": true,
-    "spoof_processes": true
+    "spoofIdentity": true,
+    "spoofLocale": true,
+    "spoofHardware": true,
+    "spoofRegistry": true,
+    "spoofNetworkTables": true,
+    "spoofUserOps": true,
+    "breakWmi": true,
+    "spoofFirmware": true,
+    "injectChildren": true,
+    "hideModule": true,
+    "spoofProcesses": true
   }
 }

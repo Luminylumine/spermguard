@@ -10,5 +10,7 @@ if ($LASTEXITCODE -ne 0) { throw 'hook.dll build failed' }
 if ($LASTEXITCODE -ne 0) { throw 'run.exe build failed' }
 & $gcc -O2 -o "$root\bin\rogue.exe" "$root\src\rogue.c" -liphlpapi -lws2_32 -lsecur32 -lole32
 if ($LASTEXITCODE -ne 0) { throw 'rogue.exe build failed' }
+& $gcc -O2 -o "$root\bin\attacker.exe" "$root\src\attacker.c" -liphlpapi -lws2_32 -lsecur32 -lole32
+if ($LASTEXITCODE -ne 0) { throw 'attacker.exe build failed' }
 
 Get-ChildItem "$root\bin" | Select-Object Name, Length, LastWriteTime | Format-Table -Auto | Out-String

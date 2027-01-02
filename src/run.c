@@ -81,11 +81,13 @@ int main(int argc, char** argv)
         fprintf(stderr, "usage: permsguard-run.exe <target.exe> [args...] [--no-wait]\n");
         return 1;
     }
-    int noWait = 0;
+    int noWait = 0, force_run = 0;
     char target[MAX_PATH];
     snprintf(target, sizeof(target), "%s", argv[1]);
-    for (int i = 2; i < argc; i++)
+    for (int i = 2; i < argc; i++) {
         if (!_stricmp(argv[i], "--no-wait")) noWait = 1;
+        if (!_stricmp(argv[i], "--force-run")) force_run = 1;
+    }
 
     char exeDir[MAX_PATH], cfgDir[MAX_PATH], binDir[MAX_PATH];
     char selfPath[MAX_PATH];
@@ -129,6 +131,7 @@ int main(int argc, char** argv)
     snprintf(cmdline, sizeof(cmdline), "\"%s\"", target);
     for (int i = 2; i < argc; i++) {
         if (!_stricmp(argv[i], "--no-wait")) continue;
+        if (!_stricmp(argv[i], "--force-run")) continue;
         strncat(cmdline, " ", sizeof(cmdline) - strlen(cmdline) - 1);
         strncat(cmdline, argv[i], sizeof(cmdline) - strlen(cmdline) - 1);
     }
@@ -167,8 +170,21 @@ int main(int argc, char** argv)
         return 3;
     }
     BOOL ok = inject_dll(pi.hProcess, wDll);
-    if (!ok) fprintf(stderr, "[permsguard] WARN: injection failed, running WITHOUT spoofing\n");
-    else printf("[permsguard] injected into pid=%lu (%s)\n", (unsigned long)pi.dwProcessId, target);
+    if (!ok) {
+        /* GPT 审查修复:注入失败默认终止目标,避免"进程在跑但无保护"的错觉;
+         * 明确要求裸跑时加 --force-run */
+        if (force_run) {
+            fprintf(stderr, "[permsguard] WARN: injection failed, running WITHOUT spoofing (--force-run)\n");
+        } else {
+            fprintf(stderr, "[permsguard] ERROR: injection failed; target terminated (use --force-run to run unprotected)\n");
+            TerminateProcess(pi.hProcess, 4);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return 4;
+        }
+    } else {
+        printf("[permsguard] injected into pid=%lu (%s)\n", (unsigned long)pi.dwProcessId, target);
+    }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
 
